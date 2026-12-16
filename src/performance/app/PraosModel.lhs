@@ -627,14 +627,20 @@ Now consider the case with an intermediate node $B$: node $B$ must check the blo
 having received and validated the header:
 \begin{code}
 twoHopTransfer :: BlockContents -> DQ
-twoHopTransfer b = doSequentially [forgeBlock b, announceBlock b,                             -- done by node A
-                                   validateHeader b, announceBlock b, requestBlock b,         -- done by node B
-                                   transferBlock b,                                           -- done by node A
-                                   checkBlock b  ./\.                                         -- done by node B
-                                   (validateHeader b .>>. requestBlock b),                    -- done by node Z
-                                   transferBlock b,                                           -- done by node B
-                                   checkBlock b, adoptBlock b]                                -- done by node Z
+twoHopTransfer b = doSequentially
+  [ forgeBlock b, announceBlock b,                                    -- done by node A
+    validateHeader b,                                                 -- done by node B
+    doSequentially [announceBlock b,                                  -- done by node B
+                    validateHeader b, requestBlock b]                 -- done by node Z
+      ./\.
+    doSequentially [requestBlock b,                                   -- done by node B
+                    transferBlock b,                                  -- done by node A
+                    checkBlock b],                                    -- done by node B
+    transferBlock b,                                                  -- done by node B
+    checkBlock b, adoptBlock b ]                                      -- done by node Z
 \end{code}
+Once node $B$ has validated the header, it both forwards the header to $Z$ and requests the body from $A$;
+$B$ can forward the body only when it has checked it \emph{and} $Z$ has requested it.
 An outcome diagram for the four-hop case is shown in Figure \ref{fig:four-hop-pipeline}.
 
 \begin{figure}[htb]
@@ -665,26 +671,38 @@ node[rectangle, draw, left, text width=3.5cm, fill = white]
 \end{tikzpicture}
 \end{center}\caption{Four-hop header pipeline}\label{fig:four-hop-pipeline}
 \end{figure}
-We can generalise the outcome expressions to $n$ hops\footnote{This version due to Vashti Galpin} 
-using recursion for both the header propagation and the block body transfers:
+We can generalise the outcome expressions to $n$ hops\footnote{Refining an earlier version due to Vashti Galpin}
+following the structure of Figure \ref{fig:four-hop-pipeline}.
+The header travels along the path independently of the body: the $k$-th node along the path
+requests the body as soon as it has validated the header (the $k$-th $\forall$ in the figure).
+The body is then forwarded from the $(k-1)$-th node once that node has checked it \emph{and} the request
+has arrived, a last-to-finish synchronisation (the small squares in the figure):
 \begin{code}
-passHeader :: Int -> BlockContents -> DQ -- pass the header along a path of length n
-passHeader n b
-  | n == 1 = validateHeader b
-  | otherwise = doSequentially [validateHeader b, announceBlock b, passHeader (n - 1) b]
-
-getBlock :: Int -> BlockContents -> DQ  -- pass the block along a path of length n
--- we must first receive the header before we can request the block from nodes that 
--- have already received the header and may have the block body
-getBlock n b = doSequentially [forgeBlock b, announceBlock b, passHeader n b, 
-                               requestBlock b, goGetBlock n b]
+getBlock :: Int -> BlockContents -> DQ  -- pass the block along a path of length n >= 1
+getBlock n b = bodyAt n .>>. adoptBlock b
   where
-    goGetBlock :: Int -> BlockContents -> DQ 
-    goGetBlock n b
-      | n == 1 = doSequentially [transferBlock b, checkBlock b, adoptBlock b]
-      | otherwise = 
-        transferBlock b .>>. ((checkBlock b ./\. requestBlock b) .>>. goGetBlock (n - 1) b)
+    -- the k-th node along the path has validated the header (the k-th forall in the figure)
+    headerAt :: Int -> DQ
+    headerAt k = doSequentially (forgeBlock b : concat (replicate k [announceBlock b, validateHeader b]))
+    -- the k-th node along the path has requested the body from the (k-1)-th
+    requestAt :: Int -> DQ
+    requestAt k = headerAt k .>>. requestBlock b
+    -- the k-th node along the path has received and checked the body
+    bodyAt :: Int -> DQ
+    bodyAt k
+      | k == 1    = doSequentially [requestAt 1, transferBlock b, checkBlock b]
+      | otherwise = doSequentially [requestAt k ./\. bodyAt (k - 1), transferBlock b, checkBlock b]
 \end{code}
+Both arguments of each last-to-finish synchronisation here are measured from the same
+starting point (the forging of the block), so they share the header path up to node $k-1$,
+whereas the synchronisation assumes its arguments are independent.
+The expression is nevertheless exact, because every step of the header path
+(\texttt{forgeBlock}, \texttt{announceBlock}, \texttt{validateHeader} and \texttt{requestBlock})
+is a fixed delay, so \texttt{requestAt k} is deterministic and only the independent block transfers are random.
+If the header steps were given random delays, treating the shared header path as independent in this way would
+overestimate the delay, giving a conservative bound rather than an exact result.
+For $n = 1$ and $n = 2$, \texttt{getBlock} gives the same distributions as \texttt{oneHopTransfer} and
+\texttt{twoHopTransfer} respectively.
 With these functions we can generate the CDFs for the total time for a block of each type to be 
 transferred and verified from one node to another via a number of hops:
 \begin{code}
