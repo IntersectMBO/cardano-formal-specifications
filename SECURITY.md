@@ -67,7 +67,7 @@ To report a security vulnerability, please use [GitHub form](https://github.com/
 
 ## Revision of Policy
 
-This Security Vulnerability Disclosure Policy may be updated or revised as necessary. Please check the latest version of this policy on the [Open-Source-Office repository](https://github.com/IntersectMBO/Open-Source-Office/security/advisories/new).
+This Security Vulnerability Disclosure Policy may be updated or revised as necessary. Please check the latest version of this policy on the [Open-Source-Office repository](https://github.com/IntersectMBO/Open-Source-Office/blob/main/security-policy-documents/).
 
 ## Conclusion
 
